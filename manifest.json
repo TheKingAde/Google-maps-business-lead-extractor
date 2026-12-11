@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Maps Lead Exporter",
+  "version": "1.4.4",
+  "description": "Collect the business listings from a Google Maps search you are viewing and export them to CSV or Excel.",
+  "permissions": ["storage", "activeTab", "clipboardWrite"],
+  "action": {
+    "default_title": "Maps Lead Exporter",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.google.com/maps*",
+        "https://www.google.com.ng/maps*",
+        "https://www.google.co.uk/maps*",
+        "https://www.google.ca/maps*",
+        "https://www.google.com.au/maps*",
+        "https://www.google.co.za/maps*",
+        "https://maps.google.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
