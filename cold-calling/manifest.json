@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Maps Cold Call Leads",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Collect Google Maps businesses that have a phone number but no website, for cold calling, and export them to CSV or Excel.",
   "permissions": ["storage", "activeTab", "clipboardWrite"],
   "action": {

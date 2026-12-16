@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Maps Lead Exporter",
-  "version": "1.4.4",
-  "description": "Collect the business listings from a Google Maps search you are viewing and export them to CSV or Excel.",
+  "name": "Maps Cold Call Leads",
+  "version": "1.5.1",
+  "description": "Collect Google Maps businesses that have a phone number but no website, for cold calling, and export them to CSV or Excel.",
   "permissions": ["storage", "activeTab", "clipboardWrite"],
   "action": {
-    "default_title": "Maps Lead Exporter",
+    "default_title": "Maps Cold Call Leads",
     "default_popup": "popup.html"
   },
   "content_scripts": [

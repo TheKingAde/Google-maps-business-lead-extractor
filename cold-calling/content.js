@@ -84,6 +84,42 @@
     return rec.name && rec.address ? "na:" + norm(rec.name) + "|" + norm(rec.address) : "";
   }
 
+  // Same phone number = same business, whatever the formatting ("0803 123 4567" = "+234 803 123 4567").
+  function phoneKey(p) {
+    const d = String(p || "").replace(/\D/g, "");
+    return d.length >= 7 ? "ph:" + d.slice(-9) : "";
+  }
+
+  // Every key a stored record can be recognised by.
+  function recordKeys(r) {
+    const keys = [];
+    if (r._key) keys.push(r._key);
+    if (r.google_maps_url) keys.push(placeKey(r.google_maps_url), "u:" + r.google_maps_url);
+    const nk = nameKey(r);
+    if (nk) keys.push(nk);
+    const pk = phoneKey(r.phone);
+    if (pk) keys.push(pk);
+    return keys;
+  }
+
+  // Removes duplicates from a list of records (keeps the first, fills its blanks from the later ones).
+  function dedupeList(list) {
+    const owner = new Map();
+    const out = [];
+    for (const r of list) {
+      const keys = recordKeys(r);
+      const first = keys.map((k) => owner.get(k)).find(Boolean);
+      if (first) {
+        for (const [k, v] of Object.entries(r)) if (!first[k] && v) first[k] = v;
+        keys.forEach((k) => owner.has(k) || owner.set(k, first));
+      } else {
+        keys.forEach((k) => owner.set(k, r));
+        out.push(r);
+      }
+    }
+    return out;
+  }
+
   // ------------------------------------------------------------ page access
   const getFeed = () => document.querySelector('div[role="feed"]');
 
@@ -575,21 +611,21 @@
 
     // Keep what earlier runs collected and remember it, so duplicates are skipped.
     const results = await loadResults();
+    for (const r of results) r.name = cleanName(r.name);
+    const unique = dedupeList(results); // clean up duplicates saved by earlier versions or runs
+    if (unique.length !== results.length) {
+      results.splice(0, results.length, ...unique);
+      await store({ gm_results: results });
+    }
     const seen = new Set();
     const byKey = new Map();
-    for (const r of results) {
-      r.name = cleanName(r.name);
-      const k = r._key || (r.google_maps_url ? placeKey(r.google_maps_url) : ""); // google_maps_url: records saved by v1.0
-      if (k) {
+    const register = (r) => {
+      for (const k of recordKeys(r)) {
         seen.add(k);
         byKey.set(k, r);
       }
-      const nk = nameKey(r);
-      if (nk) {
-        seen.add(nk);
-        byKey.set(nk, r);
-      }
-    }
+    };
+    results.forEach(register);
     const rejected = new Set(await loadRejected());
     let filtered = 0; // rejected: has a website or no phone number
     let unverified = 0; // could not open the place to check, so left out
@@ -678,9 +714,10 @@
 
           let rec = parseCard(a);
           const nk = nameKey(rec);
-          if (nk && seen.has(nk)) {
+          const dupKey = [nk, phoneKey(rec.phone)].find((k) => k && seen.has(k));
+          if (dupKey) {
             seen.add(key);
-            const existing = byKey.get(nk);
+            const existing = byKey.get(dupKey);
             if (existing) byKey.set(key, existing);
             const r = await enrich(a, existing);
             if (r === "lost") {
@@ -713,12 +750,24 @@
             const opened = Object.keys(extra).length > 0;
             rec = { ...rec, ...extra };
             const qualifies = opened && !rec.website && !!rec.phone;
+            // same business already in the list (same phone, or same name + address)?
+            const dupAfter = qualifies && [nameKey(rec), phoneKey(rec.phone)].some((k) => k && seen.has(k));
             let review = null;
-            if (qualifies && wantReviews) {
+            if (qualifies && !dupAfter && wantReviews) {
               await setStatus(`Reading reviews of ${rec.name} (${added + 1}/${max})...`, { count: results.length });
               review = await readReview(rec, extra);
             }
             const back = await goBack();
+            if (dupAfter) {
+              seen.add(key); // same business (same phone or name+address) already in the list
+              skipped++;
+              if (!back) {
+                await setStatus("Could not return to the results list. Stopped. " + summary(), { count: results.length, error: true });
+                break;
+              }
+              await sleep(delay);
+              continue;
+            }
             if (!qualifies) {
               if (opened) await reject(key, nk);
               else unverified++; // the place did not open: not remembered, so it is tried again next run
@@ -731,9 +780,10 @@
             }
             if (review) rec = { ...rec, ...review };
             if (!back) {
-              seen.add(key);
               delete rec.website;
-              results.push({ ...rec, _key: key, google_maps_url: mapsUrl(a.href) });
+              const entry = { ...rec, _key: key, google_maps_url: mapsUrl(a.href) };
+              results.push(entry);
+              register(entry);
               added++;
               await store({ gm_results: results });
               await setStatus("Could not return to the results list. Stopped. " + summary(), { count: results.length, error: true });
@@ -743,10 +793,9 @@
           }
           delete rec.website;
 
-          seen.add(key);
-          const nk2 = nameKey(rec);
-          if (nk2) seen.add(nk2);
-          results.push({ ...rec, _key: key, google_maps_url: mapsUrl(a.href) });
+          const entry = { ...rec, _key: key, google_maps_url: mapsUrl(a.href) };
+          results.push(entry);
+          register(entry);
           added++;
           await store({ gm_results: results });
           await setStatus(`Added ${added} of ${max} (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped)...`, { count: results.length });

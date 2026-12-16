@@ -25,6 +25,44 @@ function urlFor(r) {
   return k.startsWith("url:") ? k.slice(4) : "";
 }
 
+// ---- export safety net: duplicates removed, newest latest-review first ----
+const normText = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function dedupeRows(rows) {
+  const owner = new Map();
+  const out = [];
+  for (const r of rows) {
+    const digits = String(r.phone || "").replace(/\D/g, "");
+    const keys = [
+      r._key,
+      urlFor(r) && "u:" + urlFor(r),
+      digits.length >= 7 && "ph:" + digits.slice(-9),
+      r.name && r.address && "na:" + normText(r.name) + "|" + normText(r.address),
+    ].filter(Boolean);
+    const first = keys.map((k) => owner.get(k)).find(Boolean);
+    if (first) {
+      for (const [k, v] of Object.entries(r)) if (!first[k] && v) first[k] = v;
+      keys.forEach((k) => owner.has(k) || owner.set(k, first));
+    } else {
+      keys.forEach((k) => owner.set(k, r));
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+// Most recent latest-review date first; places without a review date go last.
+function sortByLatestReview(rows) {
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      const da = a.r.latest_review_date || "";
+      const db = b.r.latest_review_date || "";
+      if (da !== db) return da < db ? 1 : -1; // "" sorts last
+      return a.i - b.i;
+    })
+    .map((x) => x.r);
+}
+
 // Adds the export-only columns. "Called" and "Follow Up" always start as "No"; "Note" starts empty.
 const forExport = (rows) =>
   rows.map((r) => ({
@@ -158,7 +196,7 @@ $("export").addEventListener("click", async () => {
   const rows = gm_results || [];
   if (!rows.length) return;
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  const out = forExport(rows);
+  const out = sortByLatestReview(forExport(dedupeRows(rows.map((r) => ({ ...r })))));
   if ($("format").value === "xlsx") {
     downloadBlob(`google-maps-${stamp}.xlsx`, XlsxWriter.build(out, COLUMNS));
   } else {
