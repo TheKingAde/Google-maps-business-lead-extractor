@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Maps Cold Call Leads</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Maps Cold Call Leads</h1>
+  <p class="hint">1. Search on Google Maps (for example <em>dentists in Port Harcourt</em>).<br>
+     2. When the results list shows on the left, press Start.<br>
+     3. Only businesses with a phone number and <strong>no website</strong> are kept. Duplicates are skipped, so you can run more searches into the same list.<br>
+     Businesses already in the list that have no review date are updated when the review-date box is ticked.</p>
+
+  <div class="row">
+    <label for="max">Max places per run</label>
+    <input id="max" type="number" min="1" max="500" value="40">
+  </div>
+  <div class="row">
+    <label for="delay">Delay between steps (ms)</label>
+    <input id="delay" type="number" min="800" step="100" value="1500">
+  </div>
+  <label class="check">
+    <input id="details" type="checkbox">
+    Open each place to double-check phone and website, and get the full address (slower, more accurate)
+  </label>
+
+  <label class="check">
+    <input id="reviews" type="checkbox">
+    Also read the latest review date (opens each place and its Reviews tab, slowest)
+  </label>
+
+  <div class="buttons">
+    <button id="start" class="primary">Start</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+
+  <div id="status" class="status">Ready.</div>
+  <div id="count" class="count">0 businesses collected</div>
+
+  <div class="row">
+    <label for="format">Export format</label>
+    <select id="format">
+      <option value="xlsx">Excel (.xlsx)</option>
+      <option value="csv">CSV (.csv)</option>
+    </select>
+  </div>
+  <div class="buttons">
+    <button id="export" class="primary" disabled>Export</button>
+    <button id="clear" disabled>Clear all</button>
+  </div>
+
+  <details class="debug">
+    <summary>Troubleshooting</summary>
+    <p class="hint">If fields come back empty, Google probably changed its page. Use these to see what the extension finds, or to copy the HTML to send for a fix.</p>
+    <div class="buttons wrap">
+      <button id="diagnose">Check page</button>
+      <button id="copyCard">Copy sample card HTML</button>
+      <button id="copyPanel">Copy open place HTML</button>
+      <button id="testReviews">Test review date (open a place first)</button>
+    </div>
+    <pre id="debugOut"></pre>
+  </details>
+
+  <script src="xlsx.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
