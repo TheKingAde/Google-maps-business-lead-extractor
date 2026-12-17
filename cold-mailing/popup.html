@@ -5,37 +5,68 @@
   <title>Maps Lead Exporter</title>
   <link rel="stylesheet" href="popup.css">
 </head>
-<body>
+<body class="mode-local">
   <h1>Maps Lead Exporter</h1>
-  <p class="hint">1. Search on Google Maps (for example <em>dentists in Port Harcourt</em>).<br>
-     2. When the results list shows on the left, press Start.<br>
-     3. Run more searches if you like: new businesses are added to the same list and duplicates are skipped.<br>
-     Businesses already in the list that have no review date are updated when the review-date box is ticked.</p>
 
   <div class="row">
-    <label for="max">Max places per run</label>
-    <input id="max" type="number" min="1" max="500" value="40">
-  </div>
-  <div class="row">
-    <label for="delay">Delay between steps (ms)</label>
-    <input id="delay" type="number" min="800" step="100" value="1500">
-  </div>
-  <label class="check">
-    <input id="details" type="checkbox">
-    Open each place for phone, website and address (slower)
-  </label>
-
-  <label class="check">
-    <input id="reviews" type="checkbox">
-    Also read the latest review date (opens each place and its Reviews tab, slowest)
-  </label>
-
-  <div class="buttons">
-    <button id="start" class="primary">Start</button>
-    <button id="stop" disabled>Stop</button>
+    <label for="mode">Mode</label>
+    <select id="mode">
+      <option value="local">Local (this browser)</option>
+      <option value="cloud">Cloud (VPS + Telegram)</option>
+    </select>
   </div>
 
-  <div id="status" class="status">Ready.</div>
+  <!-- ================= LOCAL MODE ================= -->
+  <div class="localOnly">
+    <p class="hint">1. Search on Google Maps (for example <em>dentists in Port Harcourt</em>).<br>
+       2. When the results list shows on the left, press Start.<br>
+       3. Run more searches if you like: new businesses are added to the same list and duplicates are skipped.<br>
+       Exports are sorted from the most recent review to the oldest.<br>
+       Businesses already in the list that have no review date are updated when the review-date box is ticked.</p>
+
+    <div class="row">
+      <label for="max">Max places per run</label>
+      <input id="max" type="number" min="1" max="500" value="40">
+    </div>
+    <div class="row">
+      <label for="delay">Delay between steps (ms)</label>
+      <input id="delay" type="number" min="800" step="100" value="1500">
+    </div>
+    <label class="check">
+      <input id="details" type="checkbox">
+      Open each place for phone, website and address (slower)
+    </label>
+
+    <label class="check">
+      <input id="reviews" type="checkbox">
+      Also read the latest review date (opens each place and its Reviews tab, slowest)
+    </label>
+
+    <div class="buttons">
+      <button id="start" class="primary">Start</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+
+    <div id="status" class="status">Ready.</div>
+  </div>
+
+  <!-- ================= CLOUD MODE ================= -->
+  <div class="cloudOnly">
+    <p class="hint">Leave this browser open on your VPS. It reads commands from your Telegram bot and runs the searches in its own window. Create a bot with <em>@BotFather</em>, paste its token here, then send <em>/start</em> to the bot to get your Chat ID. All other settings (location, repeats, max...) are set from Telegram with <em>/help</em>.</p>
+
+    <label class="field" for="token">Bot token</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AA...">
+
+    <label class="field" for="chatId">Chat ID (only this chat is obeyed)</label>
+    <input id="chatId" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 123456789">
+
+    <div class="buttons">
+      <button id="saveCloud" class="primary">Save &amp; connect</button>
+    </div>
+    <div id="cloudMsg" class="status"></div>
+    <div id="cloudStatus" class="status cloudStatus">Not connected.</div>
+  </div>
+
   <div id="count" class="count">0 businesses collected</div>
 
   <div class="row">
@@ -50,7 +81,7 @@
     <button id="clear" disabled>Clear all</button>
   </div>
 
-  <details class="debug">
+  <details class="debug localOnly">
     <summary>Troubleshooting</summary>
     <p class="hint">If fields come back empty, Google probably changed its page. Use these to see what the extension finds, or to copy the HTML to send for a fix.</p>
     <div class="buttons wrap">
@@ -63,6 +94,7 @@
   </details>
 
   <script src="xlsx.js"></script>
+  <script src="export.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

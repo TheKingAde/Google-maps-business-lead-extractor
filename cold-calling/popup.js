@@ -1,81 +1,6 @@
 const $ = (id) => document.getElementById(id);
 
-// Only these columns are exported.
-const COLUMNS = [
-  { key: "name", title: "Name", width: 32 },
-  { key: "category", title: "Category", width: 24 },
-  { key: "rating", title: "Rating", width: 9, numeric: true },
-  { key: "reviews", title: "Reviews", width: 10, numeric: true },
-  { key: "address", title: "Address", width: 44 },
-  { key: "phone", title: "Phone", width: 18 },
-  { key: "latest_review", title: "Latest Review", width: 16 },
-  { key: "latest_review_date", title: "Latest Review Date (approx.)", width: 26, date: true },
-  { key: "google_maps_url", title: "Google Maps URL", width: 40 },
-  { key: "called", title: "Called", width: 10, list: ["Yes", "No"] }, // dropdown in Excel; plain "No" in CSV
-  { key: "follow_up", title: "Follow Up", width: 11, list: ["Yes", "No"] }, // same: dropdown in Excel, plain "No" in CSV
-  { key: "note", title: "Note", width: 40 }, // left empty for your own notes
-];
-
-// Link for a record: the stored one, else rebuilt from the saved place id (records saved by v1.1 / v1.2).
-function urlFor(r) {
-  if (r.google_maps_url) return r.google_maps_url;
-  const k = r._key || "";
-  const m = k.match(/^id:0x[0-9a-f]+:(0x[0-9a-f]+)$/i);
-  if (m) return "https://www.google.com/maps?cid=" + BigInt(m[1]).toString();
-  return k.startsWith("url:") ? k.slice(4) : "";
-}
-
-// ---- export safety net: duplicates removed, newest latest-review first ----
-const normText = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-function dedupeRows(rows) {
-  const owner = new Map();
-  const out = [];
-  for (const r of rows) {
-    const digits = String(r.phone || "").replace(/\D/g, "");
-    const keys = [
-      r._key,
-      urlFor(r) && "u:" + urlFor(r),
-      digits.length >= 7 && "ph:" + digits.slice(-9),
-      r.name && r.address && "na:" + normText(r.name) + "|" + normText(r.address),
-    ].filter(Boolean);
-    const first = keys.map((k) => owner.get(k)).find(Boolean);
-    if (first) {
-      for (const [k, v] of Object.entries(r)) if (!first[k] && v) first[k] = v;
-      keys.forEach((k) => owner.has(k) || owner.set(k, first));
-    } else {
-      keys.forEach((k) => owner.set(k, r));
-      out.push(r);
-    }
-  }
-  return out;
-}
-
-// Most recent latest-review date first; places without a review date go last.
-function sortByLatestReview(rows) {
-  return rows
-    .map((r, i) => ({ r, i }))
-    .sort((a, b) => {
-      const da = a.r.latest_review_date || "";
-      const db = b.r.latest_review_date || "";
-      if (da !== db) return da < db ? 1 : -1; // "" sorts last
-      return a.i - b.i;
-    })
-    .map((x) => x.r);
-}
-
-// Adds the export-only columns. "Called" and "Follow Up" always start as "No"; "Note" starts empty.
-const forExport = (rows) =>
-  rows.map((r) => ({
-    ...r,
-    name: String(r.name || "").replace(/\s*[·⋅]\s*Visited link\s*$/i, ""),
-    // records saved by older versions: "Visited link" was read as the address, and the name as the category
-    address: /^visited link$/i.test(String(r.address || "").trim()) ? "" : r.address,
-    category: String(r.category || "").trim() === String(r.name || "").replace(/\s*[·⋅]\s*Visited link\s*$/i, "").trim() ? "" : r.category,
-    google_maps_url: urlFor(r),
-    called: "No",
-    follow_up: "No",
-    note: "",
-  }));
+// COLUMNS, dedupeRows, forExport, buildExportFile... live in export.js (shared with the cloud-mode service worker).
 
 // ------------------------------------------------------------------ helpers
 async function activeTab() {
@@ -114,8 +39,43 @@ function render(results, status) {
   if (status && status.text) showStatus(status.text, status.error);
 }
 
+// ------------------------------------------------------------------ mode (local / cloud)
+function applyMode(mode) {
+  const cloud = mode === "cloud";
+  document.body.classList.toggle("mode-cloud", cloud);
+  document.body.classList.toggle("mode-local", !cloud);
+  $("mode").value = cloud ? "cloud" : "local";
+}
+
+function renderCloud(state, cfg) {
+  const el = $("cloudStatus");
+  if (!cfg || !cfg.token) {
+    el.textContent = "Paste your bot token and press Save & connect.";
+    return;
+  }
+  if (cfg.mode !== "cloud") {
+    el.textContent = "Cloud mode is off.";
+    return;
+  }
+  if (!state) {
+    el.textContent = "Connecting...";
+    return;
+  }
+  const conn = { online: "Online", error: "Error", offline: "Offline (retrying)", idle: "Connecting..." }[state.conn] || "Connecting...";
+  const lines = [`Telegram: ${conn}${state.bot ? " (@" + state.bot + ")" : ""}`];
+  if (state.lastError) lines.push("Last error: " + state.lastError);
+  if (!cfg.chatId) lines.push("No Chat ID yet: send /start to your bot. It replies with your ID. Paste it above and press Save.");
+  const q = state.queue || [];
+  lines.push(`Queue: ${q.length} search${q.length === 1 ? "" : "es"}${state.paused ? " (paused: " + (state.pauseReason || "paused") + ")" : ""}`);
+  if (q[0]) lines.push(`Next/current: ${q[0].location ? q[0].query + " in " + q[0].location : q[0].query}`);
+  if (state.statusText) lines.push(state.statusText);
+  const s = state.settings || {};
+  lines.push(`Location: ${s.location || "none"} | runs/search: ${s.repeat} | max/run: ${s.max}`);
+  el.textContent = lines.join("\n");
+}
+
 async function loadState() {
-  const data = await chrome.storage.local.get(["gm_results", "gm_status", "gm_options"]);
+  const data = await chrome.storage.local.get(["gm_results", "gm_status", "gm_options", "gm_cloud", "gm_cloud_state"]);
   const o = data.gm_options || {};
   if (o.max) $("max").value = o.max;
   if (o.delay) $("delay").value = o.delay;
@@ -124,28 +84,44 @@ async function loadState() {
   $("reviews").checked = !!o.reviews;
   syncChecks();
   render(data.gm_results, data.gm_status);
+
+  const cfg = data.gm_cloud || { mode: "local", token: "", chatId: "" };
+  applyMode(cfg.mode);
+  $("token").value = cfg.token || "";
+  $("chatId").value = cfg.chatId || "";
+  renderCloud(data.gm_cloud_state, cfg);
 }
 
-// ------------------------------------------------------------------- export
-function toCsv(rows) {
-  const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-  const head = COLUMNS.map((c) => esc(c.title)).join(",");
-  const body = rows.map((r) => COLUMNS.map((c) => esc(r[c.key])).join(","));
-  return "\ufeff" + [head, ...body].join("\r\n"); // BOM so Excel reads UTF-8 correctly
+$("mode").addEventListener("change", async () => {
+  const { gm_cloud } = await chrome.storage.local.get("gm_cloud");
+  const cfg = Object.assign({ mode: "local", token: "", chatId: "" }, gm_cloud || {}, { mode: $("mode").value });
+  applyMode(cfg.mode);
+  await chrome.storage.local.set({ gm_cloud: cfg });
+  renderCloud((await chrome.storage.local.get("gm_cloud_state")).gm_cloud_state, cfg);
+});
+
+function cloudMsg(text, isError) {
+  $("cloudMsg").textContent = text;
+  $("cloudMsg").classList.toggle("error", !!isError);
 }
 
-function downloadBlob(filename, blob) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
+$("saveCloud").addEventListener("click", async () => {
+  const token = $("token").value.trim();
+  const chatId = $("chatId").value.trim();
+  if (!/^\d{5,}:[\w-]{20,}$/.test(token)) {
+    cloudMsg("That does not look like a bot token (like 123456789:AA...). Get it from @BotFather.", true);
+    return;
+  }
+  if (chatId && !/^-?\d{3,}$/.test(chatId)) {
+    cloudMsg("The Chat ID must be a number (it can start with a minus for groups).", true);
+    return;
+  }
+  // "saved" makes the value change every time, so the background worker reconnects even when nothing else changed
+  await chrome.storage.local.set({ gm_cloud: { mode: "cloud", token, chatId, saved: Date.now() } });
+  cloudMsg(chatId ? "Saved. Connecting..." : "Saved. Now send /start to your bot to get your Chat ID.", false);
+});
 
-// ------------------------------------------------------------------ buttons
+// ------------------------------------------------------------------ options
 function currentOptions() {
   return {
     max: Number($("max").value) || 40,
@@ -168,6 +144,7 @@ $("reviews").addEventListener("change", () => {
 
 $("format").addEventListener("change", () => chrome.storage.local.set({ gm_options: currentOptions() }));
 
+// ------------------------------------------------------------------ buttons
 $("start").addEventListener("click", async () => {
   const options = currentOptions();
   await chrome.storage.local.set({ gm_options: options });
@@ -195,13 +172,15 @@ $("export").addEventListener("click", async () => {
   const { gm_results } = await chrome.storage.local.get("gm_results");
   const rows = gm_results || [];
   if (!rows.length) return;
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  const out = sortByLatestReview(forExport(dedupeRows(rows.map((r) => ({ ...r })))));
-  if ($("format").value === "xlsx") {
-    downloadBlob(`google-maps-${stamp}.xlsx`, XlsxWriter.build(out, COLUMNS));
-  } else {
-    downloadBlob(`google-maps-${stamp}.csv`, new Blob([toCsv(out)], { type: "text/csv;charset=utf-8" }));
-  }
+  const f = buildExportFile(rows, $("format").value);
+  const url = URL.createObjectURL(f.blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = f.filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 });
 
 $("clear").addEventListener("click", async () => {
@@ -250,12 +229,16 @@ $("testReviews").addEventListener("click", async () => {
 $("copyCard").addEventListener("click", () => copyHtml("sampleCard", "Sample card HTML"));
 $("copyPanel").addEventListener("click", () => copyHtml("samplePanel", "Place panel HTML"));
 
-// live updates while the content script works
+// live updates while the content script / background worker work
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local") return;
   if (changes.gm_results || changes.gm_status) {
     const data = await chrome.storage.local.get(["gm_results", "gm_status"]);
     render(data.gm_results, data.gm_status);
+  }
+  if (changes.gm_cloud || changes.gm_cloud_state) {
+    const data = await chrome.storage.local.get(["gm_cloud", "gm_cloud_state"]);
+    renderCloud(data.gm_cloud_state, data.gm_cloud);
   }
 });
 

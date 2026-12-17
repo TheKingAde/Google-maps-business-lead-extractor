@@ -1,9 +1,24 @@
 {
   "manifest_version": 3,
   "name": "Maps Cold Call Leads",
-  "version": "1.5.3",
-  "description": "Collect Google Maps businesses that have a phone number but no website, for cold calling, and export them to CSV or Excel.",
-  "permissions": ["storage", "activeTab", "clipboardWrite"],
+  "version": "1.6.0",
+  "description": "Collect Google Maps businesses that have a phone number but no website, for cold calling, and export them to CSV or Excel. Local mode, or Cloud mode controlled from Telegram.",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage", "activeTab", "clipboardWrite", "alarms", "scripting", "tabs"],
+  "host_permissions": [
+    "https://api.telegram.org/*",
+    "https://consent.google.com/*",
+    "https://www.google.com/*",
+    "https://www.google.com.ng/*",
+    "https://www.google.co.uk/*",
+    "https://www.google.ca/*",
+    "https://www.google.com.au/*",
+    "https://www.google.co.za/*",
+    "https://maps.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_title": "Maps Cold Call Leads",
     "default_popup": "popup.html"

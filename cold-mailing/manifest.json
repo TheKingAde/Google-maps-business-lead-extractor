@@ -1,9 +1,24 @@
 {
   "manifest_version": 3,
   "name": "Maps Lead Exporter",
-  "version": "1.4.4",
-  "description": "Collect the business listings from a Google Maps search you are viewing and export them to CSV or Excel.",
-  "permissions": ["storage", "activeTab", "clipboardWrite"],
+  "version": "1.5.0",
+  "description": "Collect the business listings from a Google Maps search and export them to CSV or Excel, newest review first. Local mode, or Cloud mode controlled from Telegram.",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage", "activeTab", "clipboardWrite", "alarms", "scripting", "tabs"],
+  "host_permissions": [
+    "https://api.telegram.org/*",
+    "https://consent.google.com/*",
+    "https://www.google.com/*",
+    "https://www.google.com.ng/*",
+    "https://www.google.co.uk/*",
+    "https://www.google.ca/*",
+    "https://www.google.com.au/*",
+    "https://www.google.co.za/*",
+    "https://maps.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_title": "Maps Lead Exporter",
     "default_popup": "popup.html"
