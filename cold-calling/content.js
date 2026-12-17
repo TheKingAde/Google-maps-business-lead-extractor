@@ -38,12 +38,17 @@
       }
     });
 
+  // Resolves to the saved list, or null when it could not be read (never an empty list by mistake:
+  // saving an empty list over a real one would wipe it).
   const loadResults = () =>
     new Promise((resolve) => {
       try {
-        chrome.storage.local.get("gm_results", (d) => resolve(Array.isArray(d && d.gm_results) ? d.gm_results : []));
+        chrome.storage.local.get("gm_results", (d) => {
+          if (chrome.runtime.lastError) return resolve(null);
+          resolve(Array.isArray(d && d.gm_results) ? d.gm_results : []);
+        });
       } catch (e) {
-        resolve([]);
+        resolve(null);
       }
     });
 
@@ -94,7 +99,11 @@
   function recordKeys(r) {
     const keys = [];
     if (r._key) keys.push(r._key);
-    if (r.google_maps_url) keys.push(placeKey(r.google_maps_url), "u:" + r.google_maps_url);
+    if (r.google_maps_url) {
+      keys.push("u:" + r.google_maps_url);
+      // "?cid=" links all reduce to the same path once the query is cut off, so they must not be used as a key
+      if (!/[?&]cid=/.test(r.google_maps_url)) keys.push(placeKey(r.google_maps_url));
+    }
     const nk = nameKey(r);
     if (nk) keys.push(nk);
     const pk = phoneKey(r.phone);
@@ -611,6 +620,11 @@
 
     // Keep what earlier runs collected and remember it, so duplicates are skipped.
     const results = await loadResults();
+    if (results === null) {
+      state.running = false;
+      await setStatus("Could not read the saved list, so nothing was changed. Refresh the Google Maps tab (F5) and try again.", { error: true });
+      return;
+    }
     for (const r of results) r.name = cleanName(r.name);
     const unique = dedupeList(results); // clean up duplicates saved by earlier versions or runs
     if (unique.length !== results.length) {
@@ -626,6 +640,29 @@
       }
     };
     results.forEach(register);
+
+    // Save the list without ever shrinking what is already stored: anything in storage that this run does not
+    // hold in memory (for example added from another tab) is merged back in before writing.
+    const saveResults = async () => {
+      const stored = await loadResults();
+      if (stored === null) return; // cannot read the stored list: do not overwrite it
+      const mine = new Set();
+      results.forEach((r) => recordKeys(r).forEach((k) => mine.add(k)));
+      const extra = stored.filter((r) => !recordKeys(r).some((k) => mine.has(k)));
+      if (extra.length) {
+        extra.forEach((r) => {
+          results.push(r);
+          register(r);
+        });
+      }
+      await store({ gm_results: results });
+    };
+    await setStatus(
+      results.length
+        ? `Continuing: ${results.length} business${results.length === 1 ? "" : "es"} already in the list, new ones are added to it...`
+        : "Starting with an empty list...",
+      { count: results.length }
+    );
     const rejected = new Set(await loadRejected());
     let filtered = 0; // rejected: has a website or no phone number
     let unverified = 0; // could not open the place to check, so left out
@@ -665,27 +702,29 @@
         await sleep(2000); // Maps is sometimes just slow: one more try before giving up
         review = await latestReview(wanted, [], total);
       }
-      if (review) return { ...review, review_note: "" };
+      if (review) return { ...review, review_note: "", review_checked: true };
       if (reviewNone) {
         noReviews++;
-        return { review_note: "No reviews on this place" };
+        return { review_note: "No reviews on this place", review_checked: true };
       }
       reviewMisses++;
       if (!missReason) missReason = lastReviewFailure;
-      return { review_note: "Could not read: " + lastReviewFailure };
+      return { review_note: "Could not read: " + lastReviewFailure, review_tries: (rec.review_tries || 0) + 1 };
     };
 
     // A business collected earlier that has no review date yet: open it again and fill in the review columns
     // (and any empty fields). Returns false = not applicable, true = done, "lost" = could not return to the list.
     const enrich = async (a, existing) => {
-      if (!wantReviews || !existing || existing.latest_review_date || isSponsored(a)) return false;
+      if (!wantReviews || !existing || existing.latest_review_date || existing.review_checked || isSponsored(a)) return false;
+      // already tried: places with no reviews, or whose reviews could not be read twice, are not opened again
+      if (/^No reviews/i.test(existing.review_note || "") || (existing.review_tries || 0) >= 2) return false;
       await setStatus(`Updating ${existing.name} (${added + updated + 1}/${max})...`, { count: results.length });
       const extra = await scrapeDetails(a, existing);
       const review = await readReview(existing, extra);
       for (const [k, v] of Object.entries(extra)) if (!existing[k]) existing[k] = v; // fill blanks only
       if (review) Object.assign(existing, review);
       updated++;
-      await store({ gm_results: results });
+      await saveResults();
       const back = await goBack();
       if (!back) return "lost";
       await sleep(delay);
@@ -785,7 +824,7 @@
               results.push(entry);
               register(entry);
               added++;
-              await store({ gm_results: results });
+              await saveResults();
               await setStatus("Could not return to the results list. Stopped. " + summary(), { count: results.length, error: true });
               break;
             }
@@ -797,7 +836,7 @@
           results.push(entry);
           register(entry);
           added++;
-          await store({ gm_results: results });
+          await saveResults();
           await setStatus(`Added ${added} of ${max} (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped)...`, { count: results.length });
           stagnant = 0;
           continue;
