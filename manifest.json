@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Maps Cold Call Leads",
+  "name": "Google Maps Cold Leads Extractor",
   "version": "1.6.0",
   "description": "Collect Google Maps businesses that have a phone number but no website, for cold calling, and export them to CSV or Excel. Local mode, or Cloud mode controlled from Telegram.",
   "minimum_chrome_version": "120",
