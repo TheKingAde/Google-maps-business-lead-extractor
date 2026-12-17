@@ -23,3 +23,7 @@ pre { max-height: 160px; overflow: auto; background: #f5f7fa; padding: 6px; bord
 /* mode switch: each section is only visible in its own mode */
 .mode-local .cloudOnly { display: none; }
 .mode-cloud .localOnly { display: none; }
+.columns { margin: 4px 0; }
+.columns summary { cursor: pointer; }
+.col { display: flex; gap: 4px; margin-bottom: 4px; }
+.col input { min-width: 0; flex: 1; padding: 4px 6px; }

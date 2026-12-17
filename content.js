@@ -663,14 +663,17 @@
         : "Starting with an empty list...",
       { count: results.length }
     );
-    const rejected = new Set(await loadRejected());
+    const keepWeb = !!opts.includeWebsite;
+    const rejected = new Set(await loadRejected()); // left out for having a website
+    const noPhone = new Set((await chrome.storage.local.get("gm_rejected_nophone")).gm_rejected_nophone || []);
     let filtered = 0; // rejected: has a website or no phone number
     let unverified = 0; // could not open the place to check, so left out
-    const reject = async (key, nk) => {
-      rejected.add(key);
-      if (nk) rejected.add(nk);
+    const reject = async (key, nk, forWebsite) => {
+      const set = forWebsite ? rejected : noPhone;
+      set.add(key);
+      if (nk) set.add(nk);
       filtered++;
-      await store({ gm_rejected: [...rejected] });
+      await store(forWebsite ? { gm_rejected: [...rejected] } : { gm_rejected_nophone: [...noPhone] });
     };
     let added = 0;
     let skipped = 0;
@@ -688,7 +691,7 @@
 
     const summary = () =>
       `${added} new, ${updated} updated, ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped, ${results.length} total` +
-      (filtered ? `, ${filtered} left out (website or no phone)` : "") +
+      (filtered ? `, ${filtered} left out (${keepWeb ? "no phone" : "website or no phone"})` : "") +
       (unverified ? `, ${unverified} could not be checked` : "") +
       (sponsoredSkipped ? `, ${sponsoredSkipped} sponsored skipped` : "") +
       (noReviews ? `, ${noReviews} with no reviews` : "") +
@@ -768,7 +771,7 @@
           }
 
           // ---- cold-calling filter: needs a phone number and no website ----
-          if (rejected.has(key) || (nk && rejected.has(nk))) {
+          if ([key, nk].some((k) => k && (noPhone.has(k) || (!keepWeb && rejected.has(k))))) {
             filtered++;
             continue;
           }
@@ -777,8 +780,8 @@
             sponsoredSkipped++;
             continue;
           }
-          if (rec.website) {
-            await reject(key, nk);
+          if (rec.website && !keepWeb) {
+            await reject(key, nk, true);
             continue;
           }
 
@@ -788,7 +791,7 @@
             const extra = await scrapeDetails(a, rec);
             const opened = Object.keys(extra).length > 0;
             rec = { ...rec, ...extra };
-            const qualifies = opened && !rec.website && !!rec.phone;
+            const qualifies = opened && (keepWeb || !rec.website) && !!rec.phone;
             // same business already in the list (same phone, or same name + address)?
             const dupAfter = qualifies && [nameKey(rec), phoneKey(rec.phone)].some((k) => k && seen.has(k));
             let review = null;
@@ -808,7 +811,7 @@
               continue;
             }
             if (!qualifies) {
-              if (opened) await reject(key, nk);
+              if (opened) await reject(key, nk, !keepWeb && !!rec.website);
               else unverified++; // the place did not open: not remembered, so it is tried again next run
               if (!back) {
                 await setStatus("Could not return to the results list. Stopped. " + summary(), { count: results.length, error: true });
@@ -819,7 +822,6 @@
             }
             if (review) rec = { ...rec, ...review };
             if (!back) {
-              delete rec.website;
               const entry = { ...rec, _key: key, google_maps_url: mapsUrl(a.href) };
               results.push(entry);
               register(entry);
@@ -830,7 +832,6 @@
             }
             await sleep(delay);
           }
-          delete rec.website;
 
           const entry = { ...rec, _key: key, google_maps_url: mapsUrl(a.href) };
           results.push(entry);

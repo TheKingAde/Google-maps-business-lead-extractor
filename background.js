@@ -11,6 +11,7 @@ const DEFAULTS = {
   delay: 1500, // ms between steps inside a run
   details: false,
   reviews: false,
+  includeWebsite: false,
   gap: 15, // seconds to wait between runs / searches (randomised +-30%)
   format: "xlsx",
   autoExport: false, // send the leads file when the queue finishes
@@ -32,6 +33,8 @@ const COMMANDS = [
   { command: "repeat", description: "Runs per search" },
   { command: "max", description: "Max new leads per run" },
   { command: "export", description: "Send the saved leads file" },
+  { command: "websites", description: "Keep businesses with websites: on or off" },
+  { command: "split", description: "Separate export files: on or off" },
   { command: "skip", description: "Skip the current search" },
   { command: "stop", description: "Stop now and pause the queue" },
   { command: "pause", description: "Pause after the current run" },
@@ -69,6 +72,8 @@ const HELP = [
   "/reviews on|off - also read the latest review date (slow)",
   "/gap <0-600> - seconds between runs",
   "/format xlsx|csv - default export format",
+  "/websites on|off - also keep businesses that have a website",
+  "/split on|off - separate files for with / without website",
   "/autoexport on|off - send the file when the queue ends",
   "/notify run|search|queue - how chatty the progress messages are",
   "/settings - show everything",
@@ -251,6 +256,7 @@ function settingsText() {
     `Open each place (details): ${onoff(s.details)}`,
     `Read review dates: ${onoff(s.reviews)}`,
     `Gap between runs: ${s.gap} s`,
+    `Keep businesses with websites: ${onoff(s.includeWebsite)}`,
     `Export format: ${s.format}`,
     `Auto-export when queue ends: ${onoff(s.autoExport)}`,
     `Progress messages: ${s.notify}`,
@@ -378,6 +384,15 @@ async function handleCommand(cmd, rest, m, age) {
       return setBool("details", arg, "Open each place");
     case "reviews":
       return setBool("reviews", arg, "Read review dates");
+    case "websites":
+      return setBool("includeWebsite", arg, "Keep businesses with websites");
+    case "split": {
+      if (!/^(on|off)$/i.test(arg)) return say("Send /split on (two files: with and without website) or /split off (one combined file).");
+      const { gm_export } = await chrome.storage.local.get("gm_export");
+      const split = /^on$/i.test(arg);
+      await chrome.storage.local.set({ gm_export: { ...gm_export, split } });
+      return say(split ? "Exports will be two separate files." : "Exports will be one combined file.");
+    }
     case "autoexport":
       return setBool("autoExport", arg, "Auto-export when the queue ends");
     case "format": {
@@ -467,7 +482,7 @@ async function handleCommand(cmd, rest, m, age) {
       if (/^confirm$/i.test(arg)) {
         if (age > CLEAR_CONFIRM_SECONDS) return say("That confirmation is too old. Send /clearleads again.");
         if (rt.runActive) return say("A search is running. Send /stop first, then /clearleads confirm.");
-        await chrome.storage.local.set({ gm_results: [], gm_rejected: [] });
+        await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [] });
         return say(`Deleted ${n} saved lead${n === 1 ? "" : "s"} and the list of already-checked places.`);
       }
       return say(`This will delete ${n} saved lead${n === 1 ? "" : "s"} (and the memory of places already checked). Run /export first if you want a copy.\nTo go ahead send: /clearleads confirm`);
@@ -508,16 +523,18 @@ async function cmdSearch(rest) {
 async function doExport(format) {
   const rows = await loadLeads();
   if (!rows.length) return say("No leads saved yet.");
-  const f = buildExportFile(rows, format);
-  if (f.blob.size > TG_FILE_LIMIT && format !== "csv") {
-    return say("The Excel file is larger than Telegram allows (50 MB). Try /export csv.");
-  }
-  if (f.blob.size > TG_FILE_LIMIT) return say("The file is larger than Telegram allows (50 MB). Export it from the extension popup instead.");
-  await say(`Preparing ${f.count} leads (${format.toUpperCase()})...`);
-  try {
-    await sendFile("sendDocument", "document", f.blob, f.filename, `${f.count} leads - ${format.toUpperCase()}`);
-  } catch (e) {
-    await say("Could not send the file: " + e.message);
+  const { gm_export } = await chrome.storage.local.get("gm_export");
+  for (const f of buildExportFiles(rows, format, gm_export)) {
+    if (f.blob.size > TG_FILE_LIMIT) {
+      await say(`${f.filename} is larger than Telegram allows (50 MB). Try /export csv, or export from the extension popup.`);
+      continue;
+    }
+    await say(`Preparing ${f.count} leads (${format.toUpperCase()})...`);
+    try {
+      await sendFile("sendDocument", "document", f.blob, f.filename, `${f.count} leads - ${f.filename}`);
+    } catch (e) {
+      await say("Could not send the file: " + e.message);
+    }
   }
 }
 
@@ -548,6 +565,7 @@ async function pollLoop(tok) {
   while (ok()) {
     try {
       const me = await tg("getMe");
+      if (!ok()) return; // disconnected / restarted while waiting
       S.bot = me.username || "";
       S.conn = "online";
       S.lastError = "";
@@ -589,6 +607,7 @@ async function pollLoop(tok) {
   while (ok()) {
     try {
       const updates = await tg("getUpdates", { offset: S.offset || undefined, timeout: 20, allowed_updates: ["message"] }, { timeoutMs: 28000 });
+      if (!ok()) return; // disconnected while the long poll was waiting: leave the state alone
       if (S.conn !== "online" || S.lastError) {
         S.conn = "online";
         S.lastError = "";
@@ -851,7 +870,7 @@ async function doRun(task, tok) {
     task.runStartedAt = Date.now();
     task.phase = "running";
     save();
-    const options = { max: st.max, delay: st.delay, details: !!(st.details || st.reviews), reviews: !!st.reviews };
+    const options = { max: st.max, delay: st.delay, details: !!(st.details || st.reviews), reviews: !!st.reviews, includeWebsite: !!st.includeWebsite };
     const r = await sendToTab({ cmd: "start", options });
     if (!r || !r.ok) {
       task.phase = "";
@@ -1005,6 +1024,47 @@ chrome.runtime.onStartup.addListener(() => init());
 chrome.runtime.onInstalled.addListener(() => init());
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "gm_keepalive") init().then(ensureLoops);
+});
+
+// Disconnect button: say goodbye in Telegram, stop everything, forget the token and chat id.
+async function disconnect() {
+  await init();
+  if (CFG.token && CFG.chatId) {
+    // never let an unreachable Telegram hold the button up
+    await Promise.race([say("Cloud mode was disconnected from this browser. The queue was cleared; saved leads and settings are kept."), sleep(4000)]);
+  }
+  stopLoops();
+  await sendToTab({ cmd: "stop" }); // stop a search that is running in the Maps tab
+  rt.stop = false;
+  rt.skip = false;
+  const tabId = S.tabId;
+  S.queue = [];
+  S.paused = false;
+  S.pauseReason = "";
+  S.bot = "";
+  S.conn = "idle";
+  S.lastError = "";
+  S.statusText = "";
+  S.announced = "";
+  S.offset = 0;
+  S.fatalToken = "";
+  S.tabId = null;
+  await save();
+  if (tabId != null) {
+    try {
+      await chrome.tabs.remove(tabId); // close the browser tab that cloud mode was using
+    } catch (e) { /* already closed */ }
+  }
+  await chrome.storage.local.set({ gm_cloud: { mode: "cloud", token: "", chatId: "", saved: Date.now() } });
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.cmd !== "gm_disconnect") return false;
+  disconnect().then(
+    () => sendResponse({ ok: true }),
+    (e) => sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
+  );
+  return true; // answer arrives asynchronously
 });
 
 // the popup changed mode / token / chat id

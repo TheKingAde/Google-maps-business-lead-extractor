@@ -1,8 +1,8 @@
 // Shared by popup.js (extension page) and background.js (service worker).
 // Needs xlsx.js to be loaded first (for XlsxWriter).
 
-// Only these columns are exported.
-const COLUMNS = [
+// Filled from Google Maps: these cannot be renamed or edited.
+const DATA_COLUMNS = [
   { key: "name", title: "Name", width: 32 },
   { key: "category", title: "Category", width: 24 },
   { key: "rating", title: "Rating", width: 9, numeric: true },
@@ -12,10 +12,16 @@ const COLUMNS = [
   { key: "latest_review", title: "Latest Review", width: 16 },
   { key: "latest_review_date", title: "Latest Review Date (approx.)", width: 26, date: true },
   { key: "google_maps_url", title: "Google Maps URL", width: 40 },
-  { key: "called", title: "Called", width: 10, list: ["Yes", "No"] }, // dropdown in Excel; plain "No" in CSV
-  { key: "follow_up", title: "Follow Up", width: 11, list: ["Yes", "No"] }, // same: dropdown in Excel, plain "No" in CSV
-  { key: "note", title: "Note", width: 40 }, // left empty for your own notes
 ];
+const WEBSITE_COLUMN = { key: "website", title: "Website", width: 36 };
+
+// Your own columns: rename them or add more in the popup.
+const DEFAULT_OWN_COLUMNS = [
+  { key: "called", title: "Called", type: "yesno", def: "No" },
+  { key: "follow_up", title: "Follow Up", type: "yesno", def: "No" },
+  { key: "note", title: "Note", type: "text", def: "" },
+];
+const ownColumns = (cfg) => (cfg && cfg.columns) || DEFAULT_OWN_COLUMNS;
 
 // Link for a record: the stored one, else rebuilt from the saved place id (records saved by v1.1 / v1.2).
 function urlFor(r) {
@@ -64,8 +70,8 @@ function sortByLatestReview(rows) {
     .map((x) => x.r);
 }
 
-// Adds the export-only columns. "Called" and "Follow Up" always start as "No"; "Note" starts empty.
-const forExport = (rows) =>
+// Cleans up the business data and fills your own columns with their default values.
+const forExport = (rows, own) =>
   rows.map((r) => ({
     ...r,
     name: String(r.name || "").replace(/\s*[·⋅]\s*Visited link\s*$/i, ""),
@@ -73,28 +79,36 @@ const forExport = (rows) =>
     address: /^visited link$/i.test(String(r.address || "").trim()) ? "" : r.address,
     category: String(r.category || "").trim() === String(r.name || "").replace(/\s*[·⋅]\s*Visited link\s*$/i, "").trim() ? "" : r.category,
     google_maps_url: urlFor(r),
-    called: "No",
-    follow_up: "No",
-    note: "",
+    ...Object.fromEntries(own.map((c) => [c.key, c.def || ""])),
   }));
 
-function toCsv(rows) {
+function toCsv(rows, columns) {
   const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-  const head = COLUMNS.map((c) => esc(c.title)).join(",");
-  const body = rows.map((r) => COLUMNS.map((c) => esc(r[c.key])).join(","));
+  const head = columns.map((c) => esc(c.title)).join(",");
+  const body = rows.map((r) => columns.map((c) => esc(r[c.key])).join(","));
   return "\ufeff" + [head, ...body].join("\r\n"); // BOM so Excel reads UTF-8 correctly
 }
 
-// Builds the export file for a list of saved leads. format: "xlsx" | "csv".
-function buildExportFile(rows, format) {
+// Builds the export file(s). format: "xlsx" | "csv". cfg: { split, columns } as saved in "gm_export".
+// split = one file for businesses with a website and one for those without (an empty group gets no file).
+function buildExportFiles(rows, format, cfg) {
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  const out = sortByLatestReview(forExport(dedupeRows(rows.map((r) => ({ ...r })))));
-  if (format === "csv") {
-    return {
-      filename: `google-maps-${stamp}.csv`,
-      blob: new Blob([toCsv(out)], { type: "text/csv;charset=utf-8" }),
-      count: out.length,
-    };
-  }
-  return { filename: `google-maps-${stamp}.xlsx`, blob: XlsxWriter.build(out, COLUMNS), count: out.length };
+  const own = ownColumns(cfg);
+  const all = sortByLatestReview(forExport(dedupeRows(rows.map((r) => ({ ...r }))), own));
+  const groups = cfg && cfg.split
+    ? [["-no-website", all.filter((r) => !r.website)], ["-with-website", all.filter((r) => r.website)]]
+    : [["", all]];
+  return groups
+    .filter(([, list]) => list.length)
+    .map(([suffix, list]) => {
+      const columns = [
+        ...DATA_COLUMNS,
+        ...(list.some((r) => r.website) ? [WEBSITE_COLUMN] : []),
+        ...own.map((c) => ({ key: c.key, title: c.title, width: c.key === "note" ? 40 : 16, list: c.type === "yesno" ? ["Yes", "No"] : null })),
+      ];
+      const blob = format === "csv"
+        ? new Blob([toCsv(list, columns)], { type: "text/csv;charset=utf-8" })
+        : XlsxWriter.build(list, columns);
+      return { filename: `google-maps${suffix}-${stamp}.${format === "csv" ? "csv" : "xlsx"}`, blob, count: list.length };
+    });
 }

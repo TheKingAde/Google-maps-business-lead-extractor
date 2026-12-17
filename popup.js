@@ -49,6 +49,7 @@ function applyMode(mode) {
 
 function renderCloud(state, cfg) {
   const el = $("cloudStatus");
+  $("disconnectCloud").disabled = !(cfg && cfg.token);
   if (!cfg || !cfg.token) {
     el.textContent = "Paste your bot token and press Save & connect.";
     return;
@@ -80,6 +81,7 @@ async function loadState() {
   if (o.max) $("max").value = o.max;
   if (o.delay) $("delay").value = o.delay;
   if (o.format) $("format").value = o.format;
+  $("includeWebsite").checked = !!o.includeWebsite;
   $("details").checked = !!o.details;
   $("reviews").checked = !!o.reviews;
   syncChecks();
@@ -121,6 +123,27 @@ $("saveCloud").addEventListener("click", async () => {
   cloudMsg(chatId ? "Saved. Connecting..." : "Saved. Now send /start to your bot to get your Chat ID.", false);
 });
 
+$("disconnectCloud").addEventListener("click", async () => {
+  if (
+    !confirm(
+      "Disconnect from Telegram?\n\n- The bot token and chat ID are removed from this browser\n- The current search is stopped and the queue is cleared\n- Saved leads and your settings are kept"
+    )
+  )
+    return;
+  $("disconnectCloud").disabled = true;
+  cloudMsg("Disconnecting...", false);
+  try {
+    // the background worker says goodbye in Telegram, stops the run, clears the queue and removes the token
+    const r = await chrome.runtime.sendMessage({ cmd: "gm_disconnect" });
+    if (!r || !r.ok) throw new Error((r && r.error) || "no answer");
+  } catch (e) {
+    await chrome.storage.local.set({ gm_cloud: { mode: "cloud", token: "", chatId: "", saved: Date.now() } }); // fallback
+  }
+  $("token").value = "";
+  $("chatId").value = "";
+  cloudMsg("Disconnected. Enter a token to connect again, or switch Mode to Local.", false);
+});
+
 // ------------------------------------------------------------------ options
 function currentOptions() {
   return {
@@ -128,6 +151,7 @@ function currentOptions() {
     delay: Number($("delay").value) || 1500,
     details: $("details").checked || $("reviews").checked,
     reviews: $("reviews").checked,
+    includeWebsite: $("includeWebsite").checked,
     format: $("format").value,
   };
 }
@@ -140,6 +164,83 @@ function syncChecks() {
 $("reviews").addEventListener("change", () => {
   syncChecks();
   chrome.storage.local.set({ gm_options: currentOptions() });
+});
+
+$("includeWebsite").addEventListener("change", () => chrome.storage.local.set({ gm_options: currentOptions() }));
+
+// ------------------------------------------------------------------ export settings and your own columns
+let exportCfg = { split: false, columns: DEFAULT_OWN_COLUMNS.map((c) => ({ ...c })) };
+const saveExportCfg = () => chrome.storage.local.set({ gm_export: exportCfg });
+
+function field(tag, value, label, onChange) {
+  const el = document.createElement(tag);
+  if (tag === "select") {
+    el.add(new Option("Text", "text"));
+    el.add(new Option("Yes / No", "yesno"));
+  }
+  el.value = value;
+  el.setAttribute("aria-label", label);
+  el.addEventListener("change", () => onChange(el.value));
+  return el;
+}
+
+function renderColumns() {
+  $("columnList").replaceChildren(
+    ...exportCfg.columns.map((c) => {
+      const row = document.createElement("div");
+      row.className = "col";
+      const title = field("input", c.title, "Column name", (v) => {
+        const name = v.trim();
+        const taken = [...DATA_COLUMNS, WEBSITE_COLUMN, ...exportCfg.columns]
+          .some((x) => x !== c && x.title.toLowerCase() === name.toLowerCase());
+        $("columnMsg").textContent = !name ? "A column needs a name." : taken ? `"${name}" is already used.` : "";
+        if (name && !taken) c.title = name;
+        saveExportCfg();
+        renderColumns();
+      });
+      const type = field("select", c.type, "Column type", (v) => {
+        c.type = v;
+        c.def = v === "yesno" ? "No" : "";
+        saveExportCfg();
+        renderColumns();
+      });
+      const def = field("input", c.def, "Starting value", (v) => {
+        c.def = c.type === "yesno" ? (/^\s*y(es)?\s*$/i.test(v) ? "Yes" : "No") : v;
+        def.value = c.def;
+        saveExportCfg();
+      });
+      def.placeholder = "empty";
+      const remove = document.createElement("button");
+      remove.textContent = "\u00d7";
+      remove.title = "Remove column";
+      remove.addEventListener("click", () => {
+        exportCfg.columns = exportCfg.columns.filter((x) => x !== c);
+        saveExportCfg();
+        renderColumns();
+      });
+      row.append(title, type, def, remove);
+      return row;
+    })
+  );
+}
+
+$("addColumn").addEventListener("click", () => {
+  let n = 1;
+  while (exportCfg.columns.some((c) => c.title === "New column " + n)) n++;
+  exportCfg.columns.push({ key: "c_" + Date.now(), title: "New column " + n, type: "text", def: "" });
+  saveExportCfg();
+  renderColumns();
+});
+
+$("split").addEventListener("change", () => {
+  exportCfg.split = $("split").value === "split";
+  saveExportCfg();
+});
+
+chrome.storage.local.get("gm_export").then(({ gm_export }) => {
+  Object.assign(exportCfg, gm_export || {});
+  $("split").value = exportCfg.split ? "split" : "combined";
+  renderColumns();
 });
 
 $("format").addEventListener("change", () => chrome.storage.local.set({ gm_options: currentOptions() }));
@@ -172,7 +273,7 @@ $("export").addEventListener("click", async () => {
   const { gm_results } = await chrome.storage.local.get("gm_results");
   const rows = gm_results || [];
   if (!rows.length) return;
-  const f = buildExportFile(rows, $("format").value);
+  for (const f of buildExportFiles(rows, $("format").value, exportCfg)) {
   const url = URL.createObjectURL(f.blob);
   const a = document.createElement("a");
   a.href = url;
@@ -181,11 +282,12 @@ $("export").addEventListener("click", async () => {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
 });
 
 $("clear").addEventListener("click", async () => {
-  if (!confirm("Remove all collected businesses? New runs will then start from an empty list.")) return;
-  await chrome.storage.local.set({ gm_results: [], gm_status: { running: false, text: "Cleared.", ts: Date.now() } });
+  if (!confirm("Remove all collected businesses? New runs will then start from an empty list (places previously skipped for having a website are re-checked too).")) return;
+  await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_status: { running: false, text: "Cleared.", ts: Date.now() } });
 });
 
 $("diagnose").addEventListener("click", async () => {

@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Maps Lead Exporter</title>
+  <title>Maps Cold Call Leads</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body class="mode-local">
-  <h1>Maps Lead Exporter</h1>
+  <h1>Maps Cold Call Leads</h1>
 
   <div class="row">
     <label for="mode">Mode</label>
@@ -20,8 +20,7 @@
   <div class="localOnly">
     <p class="hint">1. Search on Google Maps (for example <em>dentists in Port Harcourt</em>).<br>
        2. When the results list shows on the left, press Start.<br>
-       3. Run more searches if you like: new businesses are added to the same list and duplicates are skipped.<br>
-       Exports are sorted from the most recent review to the oldest.<br>
+       3. Only businesses with a phone number and <strong>no website</strong> are kept, unless you tick the website box below. Every run adds to the same list, and duplicates are skipped. The list is only emptied when you press <em>Clear all</em>.<br>
        Businesses already in the list that have no review date are updated when the review-date box is ticked.</p>
 
     <div class="row">
@@ -33,8 +32,13 @@
       <input id="delay" type="number" min="800" step="100" value="1500">
     </div>
     <label class="check">
+      <input id="includeWebsite" type="checkbox">
+      Also keep businesses that have a website
+    </label>
+
+    <label class="check">
       <input id="details" type="checkbox">
-      Open each place for phone, website and address (slower)
+      Open each place to double-check phone and website, and get the full address (slower, more accurate)
     </label>
 
     <label class="check">
@@ -62,6 +66,7 @@
 
     <div class="buttons">
       <button id="saveCloud" class="primary">Save &amp; connect</button>
+      <button id="disconnectCloud" disabled>Disconnect</button>
     </div>
     <div id="cloudMsg" class="status"></div>
     <div id="cloudStatus" class="status cloudStatus">Not connected.</div>
@@ -76,6 +81,22 @@
       <option value="csv">CSV (.csv)</option>
     </select>
   </div>
+  <div class="row">
+    <label for="split">Website / no website</label>
+    <select id="split">
+      <option value="combined">One combined file</option>
+      <option value="split">Two separate files</option>
+    </select>
+  </div>
+
+  <details class="columns">
+    <summary>Columns</summary>
+    <p class="hint">Business data (name, phone, address, website and so on) is locked. Rename your own columns or add more. The value is what every row starts with.</p>
+    <div id="columnList"></div>
+    <div class="buttons"><button id="addColumn">Add column</button></div>
+    <div id="columnMsg" class="status error"></div>
+  </details>
+
   <div class="buttons">
     <button id="export" class="primary" disabled>Export</button>
     <button id="clear" disabled>Clear all</button>
