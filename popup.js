@@ -26,11 +26,24 @@ function showStatus(text, isError) {
   $("status").classList.toggle("error", !!isError);
 }
 
+let industryList = [];
+function renderIndustries(list) {
+  industryList = Array.isArray(list) ? list : [];
+  const el = $("industries");
+  el.hidden = industryList.length === 0;
+  el.replaceChildren();
+  if (industryList.length) {
+    const b = document.createElement("b");
+    b.textContent = `Industries scraped (${industryList.length}): `;
+    el.append(b, industryList.join(", "));
+  }
+}
+
 function render(results, status) {
   const n = (results || []).length;
   $("count").textContent = `${n} business${n === 1 ? "" : "es"} collected`;
   $("export").disabled = n === 0;
-  $("clear").disabled = n === 0 || !!(status && status.running);
+  $("clear").disabled = (n === 0 && industryList.length === 0) || !!(status && status.running);
 
   const running = !!(status && status.running);
   $("start").disabled = running;
@@ -76,7 +89,7 @@ function renderCloud(state, cfg) {
 }
 
 async function loadState() {
-  const data = await chrome.storage.local.get(["gm_results", "gm_status", "gm_options", "gm_cloud", "gm_cloud_state"]);
+  const data = await chrome.storage.local.get(["gm_results", "gm_status", "gm_options", "gm_cloud", "gm_cloud_state", "gm_industries"]);
   const o = data.gm_options || {};
   if (o.max) $("max").value = o.max;
   if (o.delay) $("delay").value = o.delay;
@@ -85,6 +98,7 @@ async function loadState() {
   $("details").checked = !!o.details;
   $("reviews").checked = !!o.reviews;
   syncChecks();
+  renderIndustries(data.gm_industries);
   render(data.gm_results, data.gm_status);
 
   const cfg = data.gm_cloud || { mode: "local", token: "", chatId: "" };
@@ -286,8 +300,8 @@ $("export").addEventListener("click", async () => {
 });
 
 $("clear").addEventListener("click", async () => {
-  if (!confirm("Remove all collected businesses? New runs will then start from an empty list (places previously skipped for having a website are re-checked too).")) return;
-  await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_status: { running: false, text: "Cleared.", ts: Date.now() } });
+  if (!confirm("Remove all collected businesses and the list of industries scraped? New runs will then start from an empty list (places previously skipped for having a website are re-checked too).")) return;
+  await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_industries: [], gm_status: { running: false, text: "Cleared.", ts: Date.now() } });
 });
 
 $("diagnose").addEventListener("click", async () => {
@@ -334,8 +348,9 @@ $("copyPanel").addEventListener("click", () => copyHtml("samplePanel", "Place pa
 // live updates while the content script / background worker work
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local") return;
-  if (changes.gm_results || changes.gm_status) {
-    const data = await chrome.storage.local.get(["gm_results", "gm_status"]);
+  if (changes.gm_results || changes.gm_status || changes.gm_industries) {
+    const data = await chrome.storage.local.get(["gm_results", "gm_status", "gm_industries"]);
+    renderIndustries(data.gm_industries);
     render(data.gm_results, data.gm_status);
   }
   if (changes.gm_cloud || changes.gm_cloud_state) {
