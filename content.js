@@ -602,6 +602,37 @@
     return !!(c && c.querySelector('h1[aria-label="Sponsored"], a.bm892c'));
   };
 
+  // The industry of the current search: "dentists in Port Harcourt" -> "dentists", "spas near me" -> "spas".
+  function searchIndustry() {
+    let q = "";
+    const m = location.pathname.match(/\/maps\/search\/([^/]+)/);
+    if (m) {
+      try {
+        q = decodeURIComponent(m[1].replace(/\+/g, " "));
+      } catch (e) {
+        q = m[1].replace(/\+/g, " ");
+      }
+    }
+    if (!q) {
+      const box = document.querySelector("#searchboxinput");
+      q = (box && box.value) || "";
+    }
+    q = clean(q);
+    const cut = q.match(/^(.+?)\s+(?:in|near|around|at)\s+.+$/i);
+    return clean(cut ? cut[1] : q);
+  }
+
+  // Adds the industry to the saved list (kept until "Clear all"). "dentist" and "Dentists" count as the same one.
+  async function rememberIndustry() {
+    const name = searchIndustry();
+    if (!name) return;
+    const keyOf = (s) => s.toLowerCase().replace(/s$/, "");
+    const d = await chrome.storage.local.get("gm_industries");
+    const list = Array.isArray(d.gm_industries) ? d.gm_industries : [];
+    if (list.some((x) => keyOf(x) === keyOf(name))) return;
+    await store({ gm_industries: [...list, name] });
+  }
+
   function endReached() {
     const feed = getFeed();
     if (!feed) return false;
@@ -688,9 +719,17 @@
       await setStatus("Open a Google Maps search first, so a list of results shows on the left, then press Start.", { error: true, count: results.length });
       return;
     }
+    await rememberIndustry();
+
+    // Overall total across all runs since the last Clear all: saved leads that have a website, plus the places
+    // that were skipped for having one (remembered in `rejected`, one place-id key per place).
+    const withWebsiteTotal = () =>
+      results.filter((r) => r.website).length +
+      [...rejected].filter((k) => /^(id|url):/.test(k) && !seen.has(k)).length;
 
     const summary = () =>
       `${added} new, ${updated} updated, ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped, ${results.length} total` +
+      ` (${results.filter((r) => !r.website).length} without website, ${withWebsiteTotal()} with website)` +
       (filtered ? `, ${filtered} left out (${keepWeb ? "no phone" : "website or no phone"})` : "") +
       (unverified ? `, ${unverified} could not be checked` : "") +
       (sponsoredSkipped ? `, ${sponsoredSkipped} sponsored skipped` : "") +
