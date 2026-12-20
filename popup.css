@@ -27,3 +27,6 @@ pre { max-height: 160px; overflow: auto; background: #f5f7fa; padding: 6px; bord
 .columns summary { cursor: pointer; }
 .col { display: flex; gap: 4px; margin-bottom: 4px; }
 .col input { min-width: 0; flex: 1; padding: 4px 6px; }
+
+.industries { margin: 0 0 8px; font-size: 12px; color: #52606d; }
+.industries b { color: #1f2933; }
