@@ -287,6 +287,8 @@ async function statusText() {
   }
   if (S.statusText) lines.push(`Last status: ${S.statusText}`);
   lines.push(`Leads saved: ${n}`);
+  const ind = (await chrome.storage.local.get("gm_industries")).gm_industries;
+  if (Array.isArray(ind) && ind.length) lines.push(`Industries scraped: ${ind.join(", ")}`);
   lines.push("");
   lines.push(settingsText());
   return lines.join("\n");
@@ -482,8 +484,8 @@ async function handleCommand(cmd, rest, m, age) {
       if (/^confirm$/i.test(arg)) {
         if (age > CLEAR_CONFIRM_SECONDS) return say("That confirmation is too old. Send /clearleads again.");
         if (rt.runActive) return say("A search is running. Send /stop first, then /clearleads confirm.");
-        await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [] });
-        return say(`Deleted ${n} saved lead${n === 1 ? "" : "s"} and the list of already-checked places.`);
+        await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_industries: [] });
+        return say(`Deleted ${n} saved lead${n === 1 ? "" : "s"}, the list of already-checked places and the list of industries scraped.`);
       }
       return say(`This will delete ${n} saved lead${n === 1 ? "" : "s"} (and the memory of places already checked). Run /export first if you want a copy.\nTo go ahead send: /clearleads confirm`);
     }
