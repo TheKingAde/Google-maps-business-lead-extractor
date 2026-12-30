@@ -97,6 +97,7 @@ async function loadState() {
   $("includeWebsite").checked = !!o.includeWebsite;
   $("details").checked = !!o.details;
   $("reviews").checked = !!o.reviews;
+  $("noBooking").checked = !!o.noBooking;
   syncChecks();
   renderIndustries(data.gm_industries);
   render(data.gm_results, data.gm_status);
@@ -163,8 +164,9 @@ function currentOptions() {
   return {
     max: Number($("max").value) || 40,
     delay: Number($("delay").value) || 1500,
-    details: $("details").checked || $("reviews").checked,
+    details: $("details").checked || $("reviews").checked || $("noBooking").checked,
     reviews: $("reviews").checked,
+    noBooking: $("noBooking").checked,
     includeWebsite: $("includeWebsite").checked,
     format: $("format").value,
   };
@@ -172,9 +174,14 @@ function currentOptions() {
 
 // reading review dates needs every place opened, so that box is switched on and locked
 function syncChecks() {
-  if ($("reviews").checked) $("details").checked = true;
-  $("details").disabled = $("reviews").checked;
+  const forced = $("reviews").checked || $("noBooking").checked;
+  if (forced) $("details").checked = true;
+  $("details").disabled = forced;
 }
+$("noBooking").addEventListener("change", () => {
+  syncChecks();
+  chrome.storage.local.set({ gm_options: currentOptions() });
+});
 $("reviews").addEventListener("change", () => {
   syncChecks();
   chrome.storage.local.set({ gm_options: currentOptions() });
@@ -301,7 +308,7 @@ $("export").addEventListener("click", async () => {
 
 $("clear").addEventListener("click", async () => {
   if (!confirm("Remove all collected businesses and the list of industries scraped? New runs will then start from an empty list (places previously skipped for having a website are re-checked too).")) return;
-  await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_industries: [], gm_status: { running: false, text: "Cleared.", ts: Date.now() } });
+  await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_rejected_booking: [], gm_industries: [], gm_status: { running: false, text: "Cleared.", ts: Date.now() } });
 });
 
 $("diagnose").addEventListener("click", async () => {

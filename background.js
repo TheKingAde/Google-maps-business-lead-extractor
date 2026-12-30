@@ -12,6 +12,7 @@ const DEFAULTS = {
   details: false,
   reviews: false,
   includeWebsite: false,
+  noBooking: false, // skip places that have a "Book now" / reserve / appointment button
   gap: 15, // seconds to wait between runs / searches (randomised +-30%)
   format: "xlsx",
   autoExport: false, // send the leads file when the queue finishes
@@ -73,6 +74,7 @@ const HELP = [
   "/gap <0-600> - seconds between runs",
   "/format xlsx|csv - default export format",
   "/websites on|off - also keep businesses that have a website",
+  "/nobooking on|off - skip businesses that have a Book now / reserve button (opens every place)",
   "/split on|off - separate files for with / without website",
   "/autoexport on|off - send the file when the queue ends",
   "/notify run|search|queue - how chatty the progress messages are",
@@ -257,6 +259,7 @@ function settingsText() {
     `Read review dates: ${onoff(s.reviews)}`,
     `Gap between runs: ${s.gap} s`,
     `Keep businesses with websites: ${onoff(s.includeWebsite)}`,
+    `Skip businesses with a Book now button: ${onoff(s.noBooking)}`,
     `Export format: ${s.format}`,
     `Auto-export when queue ends: ${onoff(s.autoExport)}`,
     `Progress messages: ${s.notify}`,
@@ -349,6 +352,7 @@ async function setBool(key, arg, label) {
   save();
   let extra = "";
   if (key === "reviews" && b) extra = "\n(Reading review dates opens every place and is the slowest option.)";
+  if (key === "noBooking" && b) extra = "\n(Checking for a booking button opens every place, so runs are slower.)";
   return say(`${label} is now ${onoff(b)}.${extra}`);
 }
 
@@ -388,6 +392,8 @@ async function handleCommand(cmd, rest, m, age) {
       return setBool("reviews", arg, "Read review dates");
     case "websites":
       return setBool("includeWebsite", arg, "Keep businesses with websites");
+    case "nobooking":
+      return setBool("noBooking", arg, "Skip businesses with a Book now button");
     case "split": {
       if (!/^(on|off)$/i.test(arg)) return say("Send /split on (two files: with and without website) or /split off (one combined file).");
       const { gm_export } = await chrome.storage.local.get("gm_export");
@@ -484,7 +490,7 @@ async function handleCommand(cmd, rest, m, age) {
       if (/^confirm$/i.test(arg)) {
         if (age > CLEAR_CONFIRM_SECONDS) return say("That confirmation is too old. Send /clearleads again.");
         if (rt.runActive) return say("A search is running. Send /stop first, then /clearleads confirm.");
-        await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_industries: [] });
+        await chrome.storage.local.set({ gm_results: [], gm_rejected: [], gm_rejected_nophone: [], gm_rejected_booking: [], gm_industries: [] });
         return say(`Deleted ${n} saved lead${n === 1 ? "" : "s"}, the list of already-checked places and the list of industries scraped.`);
       }
       return say(`This will delete ${n} saved lead${n === 1 ? "" : "s"} (and the memory of places already checked). Run /export first if you want a copy.\nTo go ahead send: /clearleads confirm`);
@@ -872,7 +878,7 @@ async function doRun(task, tok) {
     task.runStartedAt = Date.now();
     task.phase = "running";
     save();
-    const options = { max: st.max, delay: st.delay, details: !!(st.details || st.reviews), reviews: !!st.reviews, includeWebsite: !!st.includeWebsite };
+    const options = { max: st.max, delay: st.delay, details: !!(st.details || st.reviews || st.noBooking), reviews: !!st.reviews, includeWebsite: !!st.includeWebsite, noBooking: !!st.noBooking };
     const r = await sendToTab({ cmd: "start", options });
     if (!r || !r.ok) {
       task.phase = "";

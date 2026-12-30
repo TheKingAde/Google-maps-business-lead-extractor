@@ -229,7 +229,22 @@
   }
 
   // -------------------------------------------------------- place detail panel
-  async function scrapeDetails(a, base) {
+  // "Book now" / "Book online" / "Reserve a table" / appointment button in an open place panel.
+  // Returns a short description of the first match, or "" when the place has none.
+  const BOOKING_RE = /\bbook(ing|ings)?\b|\bappointments?\b|\breserve (a|now|online)\b|\breservations?\b|\bschedule (online|an?|now)\b/i;
+  const NOT_BOOKING =
+    'button[data-item-id="address"], button[data-item-id^="phone"], a[data-item-id="authority"], button[jsaction*="category"], [role="tab"], [data-review-id], div[role="article"]';
+  function findBooking(panel) {
+    for (const el of panel.querySelectorAll("a, button")) {
+      if (el.closest(NOT_BOOKING)) continue;
+      const label = [el.getAttribute("aria-label"), el.getAttribute("data-value"), el.getAttribute("data-item-id")].filter(Boolean).join(" ");
+      const text = clean(el.textContent);
+      if (BOOKING_RE.test(label + " " + (text.length <= 40 ? text : ""))) return clean(label || text).slice(0, 60);
+    }
+    return "";
+  }
+
+  async function scrapeDetails(a, base, checkBooking) {
     a.scrollIntoView({ block: "center" });
     a.click();
 
@@ -247,9 +262,14 @@
     const panel = h1.closest('div[role="main"]') || document;
     await waitFor(() => panel.querySelector('button[data-item-id="address"]'), 6000);
     await sleep(300);
+    if (checkBooking) await waitFor(() => findBooking(panel), 1500); // the button can appear a moment after the address
 
     const q = (sel) => panel.querySelector(sel);
     const out = {};
+    if (checkBooking) {
+      const b = findBooking(panel);
+      if (b) out.booking = b;
+    }
 
     const addr = q('button[data-item-id="address"]');
     if (addr) out.address = stripLabel(addr.getAttribute("aria-label")) || clean(addr.textContent);
@@ -644,7 +664,8 @@
     const max = Math.max(1, Number(opts.max) || 40); // max NEW businesses added in this run
     const delay = Math.max(800, Number(opts.delay) || 1500);
     const wantReviews = !!opts.reviews;
-    const details = !!opts.details || wantReviews; // reading reviews needs each place opened
+    const skipBooking = !!opts.noBooking; // leave out places that show a "Book now" / reserve / appointment button
+    const details = !!opts.details || wantReviews || skipBooking; // reading reviews or the booking button needs each place opened
 
     state.running = true;
     state.stop = false;
@@ -697,7 +718,14 @@
     const keepWeb = !!opts.includeWebsite;
     const rejected = new Set(await loadRejected()); // left out for having a website
     const noPhone = new Set((await chrome.storage.local.get("gm_rejected_nophone")).gm_rejected_nophone || []);
-    let filtered = 0; // rejected: has a website or no phone number
+    const rejectedBooking = new Set((await chrome.storage.local.get("gm_rejected_booking")).gm_rejected_booking || []);
+    const rejectBooking = async (key, nk) => {
+      rejectedBooking.add(key);
+      if (nk) rejectedBooking.add(nk);
+      filtered++;
+      await store({ gm_rejected_booking: [...rejectedBooking] });
+    };
+    let filtered = 0; // rejected: has a website, no phone number, or (when asked) a booking button
     let unverified = 0; // could not open the place to check, so left out
     const reject = async (key, nk, forWebsite) => {
       const set = forWebsite ? rejected : noPhone;
@@ -730,7 +758,7 @@
     const summary = () =>
       `${added} new, ${updated} updated, ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped, ${results.length} total` +
       ` (${results.filter((r) => !r.website).length} without website, ${withWebsiteTotal()} with website)` +
-      (filtered ? `, ${filtered} left out (${keepWeb ? "no phone" : "website or no phone"})` : "") +
+      (filtered ? `, ${filtered} left out (${[keepWeb ? "no phone" : "website or no phone", skipBooking && "booking button"].filter(Boolean).join(" or ")})` : "") +
       (unverified ? `, ${unverified} could not be checked` : "") +
       (sponsoredSkipped ? `, ${sponsoredSkipped} sponsored skipped` : "") +
       (noReviews ? `, ${noReviews} with no reviews` : "") +
@@ -810,7 +838,7 @@
           }
 
           // ---- cold-calling filter: needs a phone number and no website ----
-          if ([key, nk].some((k) => k && (noPhone.has(k) || (!keepWeb && rejected.has(k))))) {
+          if ([key, nk].some((k) => k && (noPhone.has(k) || (!keepWeb && rejected.has(k)) || (skipBooking && rejectedBooking.has(k))))) {
             filtered++;
             continue;
           }
@@ -827,10 +855,13 @@
           // Open the place when asked to, or when the list card showed no phone number.
           if (details || !rec.phone) {
             await setStatus(`Checking ${rec.name} (${added + 1}/${max})...`, { count: results.length });
-            const extra = await scrapeDetails(a, rec);
-            const opened = Object.keys(extra).length > 0;
+            const extra = await scrapeDetails(a, rec, skipBooking);
+            const booked = extra.booking; // only used to decide, not saved in the lead
+            delete extra.booking;
+            const opened = Object.keys(extra).length > 0 || !!booked;
             rec = { ...rec, ...extra };
-            const qualifies = opened && (keepWeb || !rec.website) && !!rec.phone;
+            const bookBlocked = skipBooking && !!booked;
+            const qualifies = opened && (keepWeb || !rec.website) && !!rec.phone && !bookBlocked;
             // same business already in the list (same phone, or same name + address)?
             const dupAfter = qualifies && [nameKey(rec), phoneKey(rec.phone)].some((k) => k && seen.has(k));
             let review = null;
@@ -850,7 +881,8 @@
               continue;
             }
             if (!qualifies) {
-              if (opened) await reject(key, nk, !keepWeb && !!rec.website);
+              if (opened && bookBlocked && (keepWeb || !rec.website) && rec.phone) await rejectBooking(key, nk);
+              else if (opened) await reject(key, nk, !keepWeb && !!rec.website);
               else unverified++; // the place did not open: not remembered, so it is tried again next run
               if (!back) {
                 await setStatus("Could not return to the results list. Stopped. " + summary(), { count: results.length, error: true });
@@ -930,6 +962,7 @@
         phone: !!document.querySelector('button[data-item-id^="phone:tel:"]'),
         website: !!document.querySelector('a[data-item-id="authority"]'),
       },
+      bookingButton: findBooking(document.querySelector('div[role="main"]') || document) || false, // open a place first
     };
   }
 
