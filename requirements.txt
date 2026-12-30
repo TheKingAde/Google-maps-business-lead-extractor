@@ -1,0 +1,6 @@
+httpx
+curl_cffi
+playwright
+beautifulsoup4
+lxml
+openpyxl
